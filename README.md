@@ -10,10 +10,10 @@ A shared poker ledger with an interactive graph of the bank and active players.
 
 ## Live games and history
 
-Open the [live Tablemate site](https://tablemate-poker-night.prettybaron1.chatgpt.site/). Anyone with the link can see the live game and game history. Choose **Enable editing** and enter the host's edit code to record changes. Tablemate checks for updates every four seconds while the tab is visible.
+Open the [live Tablemate site](https://tablemate-poker-night.prettybaron1.chatgpt.site/). Anyone with the link can see active and past games. Choose **Enable editing** and enter the host's edit code to change either kind of game. Tablemate checks for updates every four seconds while the tab is visible.
 
-- **New game** saves the current table in the game history and starts a fresh live table.
-- Use the **Games** picker to revisit the balances and activity of a past game. Select **Live game** to follow the active table again.
+- **New game** starts another live table alongside any existing ones. The default name uses the date in India followed by **Morning** from 5 a.m., **Afternoon** from noon, **Evening** from 5 p.m. or **Late Night** from 10 p.m.
+- Use the **Games** picker to switch tables. **End game** moves that table to **Past games**, where it remains available for edits. Share a game's URL to open that table directly on another device.
 - Use **Game settings → Export ledger** to download the selected game's ledger. If you already have a JSON export from the old app, attach it when starting a new game to load those records into the shared table.
 
 ## Hosting

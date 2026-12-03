@@ -5,6 +5,7 @@ import { Readable } from 'node:stream';
 import { DatabaseSync } from 'node:sqlite';
 import { api } from './api.mjs';
 import { assets } from './assets.mjs';
+import { migrate } from './migrations.mjs';
 
 const root = new URL('../', import.meta.url);
 const host = process.env.TABLEMATE_HOST || '127.0.0.1';
@@ -15,16 +16,7 @@ const directory = resolve(process.env.TABLEMATE_DATA_DIR || '.tablemate');
 mkdirSync(directory, { recursive: true });
 const database = new DatabaseSync(resolve(directory, 'games.sqlite'));
 database.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
-if (!database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'games'").get()) {
-  database.exec('BEGIN IMMEDIATE');
-  try {
-    database.exec(readFileSync(new URL('drizzle/0000_games.sql', root), 'utf8'));
-    database.exec('COMMIT');
-  } catch (error) {
-    database.exec('ROLLBACK');
-    throw error;
-  }
-}
+migrate(database);
 const DB = {
   prepare(sql) {
     const statement = database.prepare(sql);

@@ -19,6 +19,7 @@
   let connected = false;
   let saving = false;
   let requestVersion = 0;
+  let refreshRequest;
   let selectedId = bank.id;
   let selectedPayments = [];
   let drag = null;
@@ -31,7 +32,7 @@
     // The edit code can still be used until the page closes.
   }
 
-  const editing = () => Boolean(game && catalog && connected && !saving && !viewId && editCode);
+  const editing = () => Boolean(game && connected && !saving && editCode);
 
   async function request(path, options) {
     const response = await fetch(path, { cache: 'no-store', signal: AbortSignal.timeout(10000), ...options });
@@ -74,8 +75,10 @@
 
   async function refresh() {
     if (saving || dialog.open || drag) return;
-    const version = ++requestVersion;
     const requested = viewId;
+    if (refreshRequest?.id === requested && refreshRequest.version === requestVersion) return;
+    const version = ++requestVersion;
+    refreshRequest = { id: requested, version };
     try {
       const data = await request('/api/games' + (requested ? '?id=' + requested : ''));
       if (version !== requestVersion || saving || dialog.open || drag) return;
@@ -84,6 +87,7 @@
       connected = true;
       catalog = data;
       game = data.game;
+      if (!viewId) setGameLocation(String(game.id));
       if (changed) {
         state = structuredClone(game.state);
         if (!node(selectedId)) selectedId = bank.id;
@@ -100,30 +104,38 @@
       }
       connected = false;
       render();
+    } finally {
+      if (refreshRequest?.version === version) refreshRequest = null;
     }
   }
 
   async function save(message, replacement) {
     const next = replacement ?? state;
+    const body = replacement
+      ? { creationKey: newId(), state: next }
+      : { id: game.id, revision: game.revision, state: next };
+    const options = {
+      method: replacement ? 'POST' : 'PUT',
+      headers: { ...accessHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    };
     saving = true;
     requestVersion += 1;
     renderControls();
     try {
-      const result = await request('/api/games', {
-        method: replacement ? 'POST' : 'PUT',
-        headers: { ...accessHeaders(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: catalog.activeId, revision: catalog.activeRevision, state: next }),
+      const result = await request('/api/games', options).catch(error => {
+        if (!replacement || (error.status && error.status < 500)) throw error;
+        return request('/api/games', options);
       });
       state = next;
       game = { ...result, state: structuredClone(state) };
-      catalog.activeId = result.id;
-      catalog.activeRevision = result.revision;
+      if (replacement) setGameLocation(String(result.id));
       announce(message);
     } catch (error) {
       state = structuredClone(game.state);
       if (!node(selectedId)) selectedId = bank.id;
       if (error.status === 401) saveEditCode('');
-      announce(error.status ? error.message : 'The save could not be confirmed. Reconnecting to the live table.');
+      announce(error.status ? error.message : 'The save could not be confirmed. Reconnecting to the table.');
     } finally {
       saving = false;
       connected = false;
@@ -132,15 +144,24 @@
     }
   }
 
-  function chooseGame(id) {
+  function setGameLocation(id) {
     viewId = id;
     const url = new URL(location.href);
     if (id) url.searchParams.set('game', id);
     else url.searchParams.delete('game');
     history.replaceState(null, '', url);
+  }
+
+  function chooseGame(id) {
+    setGameLocation(id);
     connected = false;
     render();
     void refresh();
+  }
+
+  function newId() {
+    return globalThis.crypto?.randomUUID?.() ??
+      Date.now().toString(36) + '-' + Math.random().toString(36).slice(2).padEnd(12, '0');
   }
 
   function avatar(person) {
@@ -263,15 +284,20 @@
   function renderControls() {
     const mutable = editing();
     const status = saving ? 'Saving…' : !connected ? game ? 'Reconnecting…' : 'Connecting…' :
-      viewId ? 'Past game · Read only' : editCode ? 'Live · Editing enabled' : 'Live · View only';
+      (state.ended ? 'Past game' : 'Live') + (editCode ? ' · Editing enabled' : ' · View only');
     if ($('sync-status').textContent !== status) $('sync-status').textContent = status;
 
     const picker = $('game-picker');
     const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-    const options = '<option value="">Live game</option>' + (catalog?.games || [])
-      .filter(item => item.id !== catalog.activeId || String(item.id) === viewId)
-      .map(item => '<option value="' + item.id + '">' + text(item.title) + ' · ' +
-        dateFormat.format(new Date(item.createdAt)) + '</option>').join('');
+    const games = catalog?.games || [];
+    const group = (label, ended) => {
+      const options = games.filter(item => item.ended === ended).map(item =>
+        '<option value="' + item.id + '">' + text(item.title) + ' · ' +
+        dateFormat.format(new Date(item.createdAt)) + '</option>'
+      ).join('');
+      return options ? '<optgroup label="' + label + '">' + options + '</optgroup>' : '';
+    };
+    const options = group('Live games', false) + group('Past games', true) || '<option>Loading games…</option>';
     if (picker.dataset.options !== options) {
       picker.innerHTML = options;
       picker.dataset.options = options;
@@ -279,8 +305,8 @@
     if (picker.value !== viewId) picker.value = viewId;
     picker.disabled = !catalog || saving;
     $('edit-access').textContent = editCode ? 'Disable editing' : 'Enable editing';
-    $('add-player').disabled = !mutable || state.ended;
-    $('open-transfer').disabled = !mutable || state.ended || !activePlayers().length;
+    $('add-player').disabled = !mutable;
+    $('open-transfer').disabled = !mutable || !activePlayers().length;
     $('rename-game').disabled = !mutable;
     $('end-game').disabled = !mutable || state.ended;
     $('new-game').disabled = !mutable;
@@ -295,9 +321,9 @@
     selectedPayments = Ledger.simplify(Ledger.balances(state));
     $('game-title').textContent = game ? state.title : 'Poker night';
     $('player-count').textContent = players.length + (players.length === 1 ? ' active player' : ' active players');
-    $('game-state').dataset.ended = Boolean(viewId || state.ended);
-    $('game-state').textContent = viewId ? 'Past game' : state.ended ? 'Game ended' : 'Game in progress';
-    $('table-hint').textContent = editing() && !state.ended
+    $('game-state').dataset.ended = state.ended;
+    $('game-state').textContent = state.ended ? 'Past game' : 'Game in progress';
+    $('table-hint').textContent = editing()
       ? 'Drag between nodes to transfer chips.' : 'Select a node to review its balance.';
     renderGraph(players, selectedPayments);
     renderDetails();
@@ -330,7 +356,7 @@
   }
 
   function openTransfer(from, to) {
-    if (!editing() || state.ended || !activePlayers().length) return;
+    if (!editing() || !activePlayers().length) return;
     const options = [bank, ...activePlayers()].map(person =>
       '<option value="' + text(person.id) + '">' + text(person.name) + '</option>'
     ).join('');
@@ -364,7 +390,7 @@
   });
   graphNodes.addEventListener('pointerdown', event => {
     const button = event.target.closest('[data-node]');
-    if (!button || !editing() || state.ended || !event.isPrimary || event.button !== 0) return;
+    if (!button || !editing() || !event.isPrimary || event.button !== 0) return;
     drag = { id: button.dataset.node, pointer: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
     button.setPointerCapture(event.pointerId);
   });
@@ -415,7 +441,7 @@
         if ([bank, ...activePlayers()].some(person => person.name.toLowerCase() === name.toLowerCase())) {
           return 'That name is already at the table.';
         }
-        const id = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+        const id = newId();
         state.players.push({ id, name, active: true });
         selectedId = id;
         save(name + ' joined the table');
@@ -481,7 +507,7 @@
   });
   $('end-game').addEventListener('click', () => {
     closeMenu();
-    openDialog('End game', '<p>Stop recording new chip transfers and review the final balances.</p>', 'End game',
+    openDialog('End game', '<p>Move this game into Past games. You can still edit its ledger.</p>', 'End game',
       confirmAction(() => {
         state.ended = true;
         save('Game ended');
@@ -489,8 +515,9 @@
   });
   $('new-game').addEventListener('click', () => {
     closeMenu();
-    openDialog('Start a new game', '<p class="transfer-route">The current game will move into game history.</p>' +
-      '<label>Game name<input name="title" maxlength="70" autofocus></label>' +
+    const defaultName = Ledger.defaultTitle();
+    openDialog('Start a new game', '<label>Game name<input name="title" maxlength="70" autofocus value="' +
+      text(defaultName) + '"></label>' +
       '<label class="import-ledger">Import a Tablemate export (optional)<input name="ledger" type="file" accept=".json,application/json"></label>',
       'Start new game', async form => {
         const file = form.get('ledger');
@@ -507,10 +534,10 @@
             return 'Choose a Tablemate JSON export.';
           }
         }
-        const title = form.get('title').trim() || (file.size ? next.title : '');
-        if (!title) return 'Enter a game name.';
+        const enteredName = form.get('title').trim();
+        const title = enteredName && enteredName !== defaultName ? enteredName : Ledger.defaultTitle();
         selectedId = bank.id;
-        save('New game started', { ...next, title });
+        save('New game started', { ...next, title, ended: false });
         return null;
       });
   });

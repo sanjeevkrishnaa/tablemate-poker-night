@@ -1,6 +1,17 @@
 const Ledger = (() => {
   const bank = { id: 'bank', name: 'Bank' };
   const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+  const gameDate = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium' });
+  const gameHour = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', hourCycle: 'h23' });
+
+  function defaultTitle(date = new Date()) {
+    const hour = Number(gameHour.format(date));
+    let timeOfDay = 'Late Night';
+    if (hour >= 5 && hour < 12) timeOfDay = 'Morning';
+    else if (hour >= 12 && hour < 17) timeOfDay = 'Afternoon';
+    else if (hour >= 17 && hour < 22) timeOfDay = 'Evening';
+    return gameDate.format(date) + ' ' + timeOfDay;
+  }
 
   function empty() {
     return { version: 2, title: 'Tonight’s game', ended: false, players: [], entries: [] };
@@ -92,5 +103,5 @@ const Ledger = (() => {
     return numberFormat.format(Math.abs(amount) / 100);
   }
 
-  return { bank, empty, migrate, balances, simplify, paymentsFor, settle, undo, parseAmount, formatAmount };
+  return { bank, defaultTitle, empty, migrate, balances, simplify, paymentsFor, settle, undo, parseAmount, formatAmount };
 })();

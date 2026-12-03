@@ -4,9 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { api } from './api.mjs';
+import { migrate } from './migrations.mjs';
 
-test('devices share the live table and previous games survive a restart', async () => {
+test('multiple live games are independent and past ledgers remain editable', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'tablemate-test-'));
   const path = join(directory, 'games.sqlite');
   let db = new DatabaseSync(path);
@@ -23,7 +25,7 @@ test('devices share the live table and previous games survive a restart', async 
   const edit = (method, body) => visit('/api/games', method, body, env.TABLEMATE_EDIT_CODE);
 
   try {
-    db.exec(readFileSync(new URL('../drizzle/0000_games.sql', import.meta.url), 'utf8'));
+    migrate(db);
     const first = await (await visit()).json();
     const state = {
       ...first.game.state,
@@ -38,23 +40,77 @@ test('devices share the live table and previous games survive a restart', async 
     const shared = await (await visit()).json();
     assert.deepEqual(shared.game.state, state);
     const next = { ...first.game.state, title: 'Second table' };
-    const create = { id: shared.activeId, revision: shared.activeRevision, state: next };
-    const [created, conflict] = await Promise.all([edit('POST', create), edit('POST', create)]);
-    assert.deepEqual([created.status, conflict.status].sort(), [200, 409]);
-    assert.equal((await edit('PUT', { ...update, revision: shared.game.revision })).status, 409);
+    const create = { creationKey: 'creation-request-2', state: next };
+    const [created, duplicate, other] = await Promise.all([
+      edit('POST', create),
+      edit('POST', create),
+      edit('POST', { creationKey: 'creation-request-3', state: { ...next, title: 'Third table' } }),
+    ]);
+    const second = await created.json();
+    const third = await other.json();
+    assert.equal((await duplicate.json()).id, second.id);
+    assert.notEqual(third.id, second.id);
+    assert.deepEqual([created.status, duplicate.status].sort(), [200, 201]);
+
+    const firstAfterCreation = await (await visit('/api/games?id=' + first.game.id)).json();
+    assert.equal(firstAfterCreation.games.filter(game => !game.ended).length, 3);
+    assert.deepEqual(firstAfterCreation.game.state, state);
+    const ended = { ...state, ended: true };
+    const target = { id: first.game.id, revision: shared.game.revision, state: ended };
+    const end = await edit('PUT', target);
+    assert.equal(end.status, 200);
+    const revision = (await end.json()).revision;
+    const revised = { ...ended, title: 'Edited past table',
+      entries: [...ended.entries, { ...ended.entries[0], amount: 750 }] };
+    assert.equal((await edit('PUT', { ...target, revision, state: revised })).status, 200);
+    assert.equal((await edit('PUT', target)).status, 409);
 
     db.close();
     db = new DatabaseSync(path);
+    migrate(db);
     const live = await (await visit()).json();
-    assert.deepEqual(live.game.state, next);
-    assert.equal(live.games.length, 2);
+    assert.equal(live.games.filter(game => !game.ended).length, 2);
+    assert.equal(live.games.find(game => game.id === first.game.id).ended, true);
+    assert.notEqual(live.game.id, first.game.id);
     const archived = await (await visit('/api/games?id=' + first.game.id)).json();
-    assert.notEqual(archived.activeId, archived.game.id);
-    assert.deepEqual(archived.game.state, state);
+    assert.deepEqual(archived.game.state, revised);
+    assert.deepEqual((await (await visit('/api/games?id=' + second.id)).json()).game.state, next);
     assert.equal((await visit('/api/games?id=999')).status, 404);
   } finally {
     db.close();
     unlinkSync(path);
     rmdirSync(directory);
+  }
+});
+
+test('upgrading preserves old ledgers and puts previously archived games under Past games', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec(readFileSync(new URL('../drizzle/0000_games.sql', import.meta.url), 'utf8'));
+    const original = db.prepare('SELECT state FROM games WHERE id = 1').get().state;
+    db.prepare('INSERT INTO games (title, created_at, state) VALUES (?, ?, ?)')
+      .run('Latest live table', '2026-12-03T12:00:00Z', original);
+    migrate(db);
+    const rows = db.prepare('SELECT revision, state FROM games ORDER BY id').all();
+    assert.deepEqual(JSON.parse(rows[0].state), { ...JSON.parse(original), ended: true });
+    assert.equal(rows[0].revision, 1);
+    assert.deepEqual(JSON.parse(rows[1].state), JSON.parse(original));
+  } finally {
+    db.close();
+  }
+});
+
+test('default names use the India date and each daypart boundary', () => {
+  const source = readFileSync(new URL('../ledger.js', import.meta.url), 'utf8');
+  const { defaultTitle } = runInNewContext(source + '\nLedger');
+  for (const [utc, name] of [
+    ['2026-12-03T18:29:00Z', '3 Dec 2026 Late Night'],
+    ['2026-12-03T18:30:00Z', '4 Dec 2026 Late Night'],
+    ['2026-12-03T23:30:00Z', '4 Dec 2026 Morning'],
+    ['2026-12-04T06:30:00Z', '4 Dec 2026 Afternoon'],
+    ['2026-12-04T11:30:00Z', '4 Dec 2026 Evening'],
+    ['2026-12-04T16:30:00Z', '4 Dec 2026 Late Night'],
+  ]) {
+    assert.equal(defaultTitle(new Date(utc)), name);
   }
 });

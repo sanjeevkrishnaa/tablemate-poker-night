@@ -73,19 +73,30 @@ async function readBody(request) {
 
 async function getGames(db, id) {
   const { results } = await db.prepare(`
-    SELECT id, title, revision, created_at,
-      CASE WHEN id = COALESCE(?, (SELECT MAX(id) FROM games)) THEN state END AS state
+    SELECT id, title, revision, created_at, json_extract(state, '$.ended') AS ended,
+      CASE WHEN id = COALESCE(?, (
+        SELECT id FROM games ORDER BY json_extract(state, '$.ended'), id DESC LIMIT 1
+      )) THEN state END AS state
     FROM games ORDER BY id DESC
   `).bind(id).all();
-  const current = results[0];
   const selected = results.find(row => row.state !== null);
   if (!selected) return json({ error: 'Game unavailable.' }, 404);
   return json({
-    activeId: current.id,
-    activeRevision: current.revision,
     game: { id: selected.id, revision: selected.revision, state: JSON.parse(selected.state) },
-    games: results.map(({ id, title, created_at }) => ({ id, title, createdAt: created_at })),
+    games: results.map(({ id, title, created_at, ended }) => ({ id, title, createdAt: created_at, ended: Boolean(ended) })),
   });
+}
+
+async function createGame(db, state, creationKey) {
+  const { results } = await db.prepare(`
+    INSERT INTO games (title, created_at, state, creation_key) VALUES (?, ?, ?, ?)
+    ON CONFLICT (creation_key) DO NOTHING
+    RETURNING id, revision
+  `).bind(state.title, new Date().toISOString(), JSON.stringify(state), creationKey).all();
+  if (results.length) return json(results[0], 201);
+  const existing = await db.prepare('SELECT id, revision FROM games WHERE creation_key = ?')
+    .bind(creationKey).all();
+  return json(existing.results[0]);
 }
 
 export async function api(request, env) {
@@ -106,24 +117,26 @@ export async function api(request, env) {
   if (!await authorized(request, env.TABLEMATE_EDIT_CODE)) return json({ error: 'Edit code required.' }, 401);
 
   const body = await readBody(request);
-  if (!body || !Number.isSafeInteger(body.id) || !Number.isSafeInteger(body.revision) || !validGame(body.state)) {
+  if (!body || !validGame(body.state)) {
     return json({ error: 'The game is invalid or too large.' }, 400);
   }
 
+  if (request.method === 'POST') {
+    if (typeof body.creationKey !== 'string' || !/^[a-zA-Z0-9-]{16,64}$/.test(body.creationKey)) {
+      return json({ error: 'Invalid game creation request.' }, 400);
+    }
+    return createGame(env.DB, body.state, body.creationKey);
+  }
+
   const { id, revision, state } = body;
-  const encoded = JSON.stringify(state);
-  const { results } = request.method === 'PUT'
-    ? await env.DB.prepare(`
-      UPDATE games SET state = ?, title = ?, revision = revision + 1
-      WHERE id = (SELECT MAX(id) FROM games) AND id = ? AND revision = ?
-      RETURNING id
-    `).bind(encoded, state.title, id, revision).all()
-    : await env.DB.prepare(`
-      INSERT INTO games (title, created_at, state)
-      SELECT ?, ?, ? FROM games
-      WHERE id = (SELECT MAX(id) FROM games) AND id = ? AND revision = ?
-      RETURNING id
-    `).bind(state.title, new Date().toISOString(), encoded, id, revision).all();
-  if (!results.length) return json({ error: 'The live game changed. Review the latest table and try again.' }, 409);
-  return json({ id: results[0].id, revision: request.method === 'PUT' ? revision + 1 : 0 });
+  if (!Number.isSafeInteger(id) || id < 1 || !Number.isSafeInteger(revision) || revision < 0) {
+    return json({ error: 'Invalid game revision.' }, 400);
+  }
+  const { results } = await env.DB.prepare(`
+    UPDATE games SET state = ?, title = ?, revision = revision + 1
+    WHERE id = ? AND revision = ?
+    RETURNING id, revision
+  `).bind(JSON.stringify(state), state.title, id, revision).all();
+  if (!results.length) return json({ error: 'This game changed. Review the latest table and try again.' }, 409);
+  return json(results[0]);
 }
