@@ -40,6 +40,16 @@
       <button class="button secondary" type="button" id="edit-access">Enable editing</button>
       <button class="button secondary" type="button" id="new-game" disabled>New game</button>
     </section>
+    <form class="chip-settings" id="chip-settings" aria-label="Chip settings">
+      <label for="default-buy-in">Default buy-in (chips)
+        <input id="default-buy-in" name="defaultBuyIn" placeholder="Not set" inputmode="decimal" autocomplete="off" disabled>
+      </label>
+      <label for="chips-per-rupee">Chips per ₹1
+        <input id="chips-per-rupee" name="chipsPerRupee" placeholder="Not set" inputmode="decimal" autocomplete="off" disabled>
+      </label>
+      <button class="button secondary" id="save-chip-settings" type="submit" disabled>Save settings</button>
+      <p class="error chip-settings-error" id="chip-settings-error" role="alert" hidden></p>
+    </form>
     <div class="layout">
       <section class="panel table-panel" aria-labelledby="table-title">
         <div class="panel-heading">

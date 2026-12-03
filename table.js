@@ -4,6 +4,8 @@
   const graph = $('graph');
   const dialog = $('dialog');
   const graphNodes = $('nodes');
+  const chipSettings = $('chip-settings');
+  const chipFields = ['default-buy-in', 'chips-per-rupee'].map($);
   const svgNamespace = 'http://www.w3.org/2000/svg';
   const positions = new Map();
   const text = value => String(value).replace(/[&<>"']/g, char => ({
@@ -25,6 +27,7 @@
   let drag = null;
   let dialogAction;
   let toastTimer;
+  let chipSettingsKey;
 
   try {
     editCode = sessionStorage.getItem('tablemate-edit-code') || '';
@@ -226,11 +229,15 @@
     line.setAttribute('y2', y2);
   }
 
-  function paymentRows(payments, id) {
+  function rupeeValue(amount, rate) {
+    return rate ? ' <small class="rupee-value">(' + Ledger.formatRupees(amount, rate) + ')</small>' : '';
+  }
+
+  function paymentRows(payments, id, rate) {
     return '<ul class="payments">' + payments.map(({ from, to, amount }) => {
       const outgoing = from === id;
       return '<li><span>' + (outgoing ? 'Pays ' + nodeName(to) : 'Receives from ' + nodeName(from)) +
-        '</span><strong>' + formatAmount(amount) + '</strong></li>';
+        '</span><strong>' + formatAmount(amount) + rupeeValue(amount, rate) + '</strong></li>';
     }).join('') + '</ul>';
   }
 
@@ -244,8 +251,8 @@
       (person.id === bank.id ? 'Table bank' : person.active === false ? 'Player left the table' : 'Active player') +
       '</p></div></div><div class="net-balance" data-balance="' + Math.sign(balance) + '"><span>' +
       (balance < 0 ? 'Total owed' : balance > 0 ? 'Total to receive' : 'Settled balance') +
-      '</span><strong>' + formatAmount(balance) + ' <small>chips</small></strong></div>' +
-      '<h4>Simplified payments</h4>' + (payments.length ? paymentRows(payments, person.id) :
+      '</span><strong>' + formatAmount(balance) + ' <small>chips</small>' + rupeeValue(balance, state.chipsPerRupee) + '</strong></div>' +
+      '<h4>Simplified payments</h4>' + (payments.length ? paymentRows(payments, person.id, state.chipsPerRupee) :
         '<p class="detail-empty">No payments due.</p>') +
       (canSettle ? '<button class="button secondary settle-button" type="button" id="settle-player">' +
         (person.active === false ? 'Settle balance' : 'Settle up &amp; remove') + '</button>' : '');
@@ -281,6 +288,18 @@
     }).join('') + '</ol>';
   }
 
+  function renderChipSettings(mutable) {
+    const values = [state.defaultBuyIn, state.chipsPerRupee].map(Ledger.inputAmount);
+    const key = JSON.stringify([game?.id, ...values]);
+    if (key !== chipSettingsKey) {
+      chipSettingsKey = key;
+      chipFields.forEach((field, index) => { field.value = values[index]; });
+      $('chip-settings-error').hidden = true;
+    }
+    chipFields.forEach(field => { field.disabled = !mutable; });
+    $('save-chip-settings').disabled = !mutable || chipFields.every((field, index) => field.value === values[index]);
+  }
+
   function renderControls() {
     const mutable = editing();
     const status = saving ? 'Saving…' : !connected ? game ? 'Reconnecting…' : 'Connecting…' :
@@ -312,6 +331,7 @@
     $('new-game').disabled = !mutable;
     $('export-game').disabled = !game || saving;
     $('undo').disabled = !mutable || !state.entries.length;
+    renderChipSettings(mutable);
     $('node-details').querySelector('#settle-player')?.toggleAttribute('disabled', !mutable);
     $('history').querySelectorAll('[data-delete]').forEach(button => { button.disabled = !mutable; });
   }
@@ -366,7 +386,8 @@
       : '<div class="route-inputs"><label>From<select name="from">' + options + '</select></label>' +
         '<label>To<select name="to">' + options + '</select></label></div>';
     openDialog('Transfer chips', direction + '<label>Amount in chips<input name="amount" inputmode="decimal" ' +
-      'placeholder="0" required ' + (specific ? 'autofocus' : '') + '></label>', 'Record transfer', form => {
+      'placeholder="0" value="' + Ledger.inputAmount(state.defaultBuyIn) + '" required ' +
+      (specific ? 'autofocus' : '') + '></label>', 'Record transfer', form => {
       const source = specific ? from : form.get('from');
       const destination = specific ? to : form.get('to');
       const amount = Ledger.parseAmount(form.get('amount').trim().replace(',', '.'));
@@ -463,7 +484,7 @@
     const payments = Ledger.paymentsFor(selectedPayments, id);
     const active = person.active !== false;
     const description = payments.length
-      ? '<p>Confirm after these payments have been made.</p>' + paymentRows(payments, id)
+      ? '<p>Confirm after these payments have been made.</p>' + paymentRows(payments, id, state.chipsPerRupee)
       : '<p>There are no payments due. Confirm to remove this player from the table.</p>';
     openDialog('Settle up with ' + person.name, description, active ? 'Settle & remove' : 'Confirm settlement',
       confirmAction(() => {
@@ -516,12 +537,19 @@
   $('new-game').addEventListener('click', () => {
     closeMenu();
     const defaultName = Ledger.defaultTitle();
+    const previousGame = catalog.games[0];
+    const carryOption = previousGame
+      ? '<label class="carry-players"><input name="carryPlayers" type="checkbox">Carry over players from ' +
+        text(previousGame.title) + '</label>'
+      : '';
     openDialog('Start a new game', '<label>Game name<input name="title" maxlength="70" autofocus value="' +
-      text(defaultName) + '"></label>' +
+      text(defaultName) + '"></label>' + carryOption +
       '<label class="import-ledger">Import a Tablemate export (optional)<input name="ledger" type="file" accept=".json,application/json"></label>',
       'Start new game', async form => {
         const file = form.get('ledger');
+        const carryPlayers = form.has('carryPlayers') && previousGame;
         let next = Ledger.empty();
+        if (file.size && carryPlayers) return 'Choose either a fresh game with the previous players or a ledger import.';
         if (file.size) {
           if (file.size > 500 * 1024) return 'Choose an export under 500 KB.';
           try {
@@ -533,6 +561,15 @@
           } catch {
             return 'Choose a Tablemate JSON export.';
           }
+        } else if (carryPlayers) {
+          try {
+            const previous = await request('/api/games?id=' + previousGame.id);
+            next.players = Ledger.carryPlayerNames(previous.game.state.players).map(name => ({
+              id: newId(), name, active: true,
+            }));
+          } catch {
+            return 'The previous players could not be loaded. Try again.';
+          }
         }
         const enteredName = form.get('title').trim();
         const title = enteredName && enteredName !== defaultName ? enteredName : Ledger.defaultTitle();
@@ -540,6 +577,26 @@
         save('New game started', { ...next, title, ended: false });
         return null;
       });
+  });
+  chipSettings.addEventListener('input', () => {
+    $('chip-settings-error').hidden = true;
+    renderChipSettings(editing());
+  });
+  chipSettings.addEventListener('submit', event => {
+    event.preventDefault();
+    if (!editing()) return;
+    const values = chipFields.map(field => field.value.trim().replace(',', '.'));
+    const amounts = values.map(Ledger.parseAmount);
+    const invalid = values.findIndex((value, index) => value && amounts[index] === null);
+    if (invalid !== -1) {
+      const error = $('chip-settings-error');
+      error.textContent = 'Use a positive number with up to two decimal places, or leave the field blank.';
+      error.hidden = false;
+      chipFields[invalid].focus();
+      return;
+    }
+    [state.defaultBuyIn, state.chipsPerRupee] = amounts;
+    save('Chip settings saved');
   });
   $('game-picker').addEventListener('change', event => chooseGame(event.target.value));
   $('edit-access').addEventListener('click', () => {

@@ -29,11 +29,16 @@ test('multiple live games are independent and past ledgers remain editable', asy
     const first = await (await visit()).json();
     const state = {
       ...first.game.state,
+      defaultBuyIn: 50000,
+      chipsPerRupee: 2500,
       players: [{ id: 'alex', name: 'Alex', active: true }],
       entries: [{ kind: 'transfer', from: 'bank', to: 'alex', amount: 2500, createdAt: '2026-12-03T12:00:00Z' }],
     };
     const update = { id: first.game.id, revision: first.game.revision, state };
     assert.equal((await visit('/api/games', 'PUT', update, 'wrong')).status, 401);
+    for (const invalid of [0, -1, 10.2, '2500']) {
+      assert.equal((await edit('PUT', { ...update, state: { ...state, chipsPerRupee: invalid } })).status, 400);
+    }
     const [one, two] = await Promise.all([edit('PUT', update), edit('PUT', update)]);
     assert.deepEqual([one.status, two.status].sort(), [200, 409]);
 
@@ -113,4 +118,28 @@ test('default names use the India date and each daypart boundary', () => {
   ]) {
     assert.equal(defaultTitle(new Date(utc)), name);
   }
+});
+
+test('buy-in defaults use ungrouped chip values and rupee estimates round to paise', () => {
+  const source = readFileSync(new URL('../ledger.js', import.meta.url), 'utf8');
+  const { inputAmount, formatRupees, parseAmount } = runInNewContext(source + '\nLedger');
+  assert.equal(inputAmount(null), '');
+  assert.equal(inputAmount(250000), '2500');
+  assert.equal(inputAmount(25050), '250.5');
+  assert.equal(parseAmount(inputAmount(25001)), 25001);
+  assert.equal(formatRupees(-50000, 2500), '₹20.00');
+  assert.equal(formatRupees(201, 200), '₹1.01');
+  assert.equal(formatRupees(0, 2500), '₹0.00');
+});
+
+test('player carryover includes settled players and deduplicates rejoined names', () => {
+  const source = readFileSync(new URL('../ledger.js', import.meta.url), 'utf8');
+  const { carryPlayerNames, empty } = runInNewContext(source + '\nLedger');
+  const players = [
+    { id: '1', name: 'Alex', active: false },
+    { id: '2', name: 'alex', active: true },
+    { id: '3', name: 'Sam', active: true },
+  ];
+  assert.deepEqual([...carryPlayerNames(players)], ['Alex', 'Sam']);
+  assert.deepEqual([...empty().entries], []);
 });

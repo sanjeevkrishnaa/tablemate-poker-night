@@ -1,6 +1,7 @@
 const Ledger = (() => {
   const bank = { id: 'bank', name: 'Bank' };
   const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+  const rupeeFormat = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
   const gameDate = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium' });
   const gameHour = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', hourCycle: 'h23' });
 
@@ -14,7 +15,20 @@ const Ledger = (() => {
   }
 
   function empty() {
-    return { version: 2, title: 'Tonight’s game', ended: false, players: [], entries: [] };
+    return {
+      version: 2, title: 'Tonight’s game', ended: false, players: [], entries: [],
+      defaultBuyIn: null, chipsPerRupee: null,
+    };
+  }
+
+  function carryPlayerNames(players) {
+    const names = new Map();
+    for (const player of players) {
+      const name = player.name.trim();
+      const key = name.toLowerCase();
+      if (name && !names.has(key)) names.set(key, name);
+    }
+    return [...names.values()];
   }
 
   function migrate(previous) {
@@ -103,5 +117,23 @@ const Ledger = (() => {
     return numberFormat.format(Math.abs(amount) / 100);
   }
 
-  return { bank, defaultTitle, empty, migrate, balances, simplify, paymentsFor, settle, undo, parseAmount, formatAmount };
+  function inputAmount(amount) {
+    if (!amount) return '';
+    const whole = Math.floor(amount / 100);
+    const fraction = amount % 100;
+    return fraction ? whole + '.' + String(fraction).padStart(2, '0').replace(/0$/, '') : String(whole);
+  }
+
+  function formatRupees(amount, chipsPerRupee) {
+    const rate = BigInt(chipsPerRupee);
+    const paise = (BigInt(Math.abs(amount)) * 100n + rate / 2n) / rate;
+    const fraction = String(paise % 100n).padStart(2, '0');
+    return rupeeFormat.formatToParts(paise / 100n)
+      .map(part => part.type === 'fraction' ? fraction : part.value).join('');
+  }
+
+  return {
+    bank, defaultTitle, empty, carryPlayerNames, migrate, balances, simplify, paymentsFor,
+    settle, undo, parseAmount, formatAmount, inputAmount, formatRupees,
+  };
 })();

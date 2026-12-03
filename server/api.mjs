@@ -9,8 +9,13 @@ function validTitle(title) {
   return typeof title === 'string' && title.trim() === title && title.length > 0 && title.length <= 70;
 }
 
+function validChipSetting(amount) {
+  return amount == null || (Number.isSafeInteger(amount) && amount > 0);
+}
+
 function validGame(game) {
   if (!game || game.version !== 2 || !validTitle(game.title) || typeof game.ended !== 'boolean' ||
+      !validChipSetting(game.defaultBuyIn) || !validChipSetting(game.chipsPerRupee) ||
       !Array.isArray(game.players) || !Array.isArray(game.entries)) return false;
 
   const balances = new Map([[bank, 0]]);
