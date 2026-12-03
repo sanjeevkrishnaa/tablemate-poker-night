@@ -31,6 +31,11 @@ h1, h2, h3, h4, p { margin: 0; }
 .menu-items button:hover:not(:disabled) { background: #314036; }
 .workspace { padding-block: 44px; }
 .game-header { display: flex; justify-content: space-between; align-items: end; gap: 18px; margin-bottom: 26px; }
+.game-picker { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; padding: 12px 15px; border: 1px solid var(--border); border-radius: 11px; background: var(--panel); }
+.game-picker label { font-size: .875rem; font-weight: 650; }
+.game-picker select { min-width: 0; max-width: 100%; min-height: 42px; padding: 8px 27px 8px 10px; border: 1px solid #39493e; border-radius: 8px; background: var(--surface); color: var(--ink); }
+.game-picker #sync-status { margin-right: auto; font-size: .875rem; color: var(--muted); }
+.game-picker #edit-access { color: var(--muted); }
 .game-state { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: .875rem; margin-bottom: 8px; }
 #game-state { display: inline-flex; align-items: center; gap: 7px; }
 #game-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--lime); }
@@ -103,6 +108,7 @@ dialog::backdrop { background: #070e0bbf; }
 .close-button { flex: none; padding: 1px 7px; border: 0; border-radius: 5px; background: transparent; color: var(--muted); font-size: 1.15rem; line-height: 1.25; }
 .close-button:hover { background: var(--surface); color: var(--ink); }
 dialog label { display: grid; gap: 6px; font-size: .9rem; }
+.import-ledger { margin-top: 12px; }
 dialog input, dialog select { width: 100%; min-height: 40px; padding: 8px 10px; border: 1px solid #45574a; border-radius: 7px; background: var(--surface); color: var(--ink); font-size: 1rem; }
 .transfer-route { margin-bottom: 14px; color: var(--lime); }
 .route-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
@@ -119,4 +125,5 @@ dialog input, dialog select { width: 100%; min-height: 40px; padding: 8px 10px; 
   .game-header, .panel-heading { align-items: flex-start; flex-wrap: wrap; }
   .panel-heading { padding-inline: 14px; }
   .table-footer { padding-inline: 14px; }
+  .game-picker #sync-status { flex-basis: 100%; }
 }

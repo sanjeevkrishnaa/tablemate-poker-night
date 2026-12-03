@@ -1,6 +1,6 @@
 # Tablemate
 
-A browser-only poker ledger with an interactive graph of the bank and active players.
+A shared poker ledger with an interactive graph of the bank and active players.
 
 ## At the table
 
@@ -8,14 +8,23 @@ A browser-only poker ledger with an interactive graph of the bank and active pla
 - Select any node to see its net balance and who should pay whom. Tablemate nets out intermediate debts across the whole table, including the bank.
 - After making the listed payments, choose **Settle up & remove** and confirm. The player leaves the graph and their settlement stays in Activity. **Undo last entry** can reverse the most recent transfer or settlement.
 
-## Run locally
+## Live games and history
 
-Open `index.html` in a modern browser. The game is saved in that browser's local storage, and previous Tablemate sessions are loaded automatically. Use **Game settings → Export ledger** to download a JSON copy.
+Open the [live Tablemate site](https://tablemate-poker-night.prettybaron1.chatgpt.site/). Anyone with the link can see the live game and game history. Choose **Enable editing** and enter the host's edit code to record changes. Tablemate checks for updates every four seconds while the tab is visible.
 
-## Publish with GitHub Pages
+- **New game** saves the current table in the game history and starts a fresh live table.
+- Use the **Games** picker to revisit the balances and activity of a past game. Select **Live game** to follow the active table again.
+- Use **Game settings → Export ledger** to download the selected game's ledger. If you already have a JSON export from the old app, attach it when starting a new game to load those records into the shared table.
 
-The workflow in `.github/workflows/pages.yml` deploys this site to GitHub Pages whenever changes are pushed to `main`.
+## Hosting
 
-In the repository settings, set **Pages → Build and deployment → Source** to **GitHub Actions**. The public site will be available at:
+The production site uses a managed Cloudflare Worker with D1 storage through Sites. GitHub Pages redirects the previous URL to that deployment. For deployment, run `node server/build.mjs` to build the Worker. The Sites project uses the `DB` binding, the migration under `drizzle/`, and the secret `TABLEMATE_EDIT_CODE`.
 
-`https://sanjeevkrishnaa.github.io/tablemate-poker-night/`
+To host on a laptop, use Node.js 24 or newer. Create an untracked `.env` file containing a long, random `TABLEMATE_EDIT_CODE`, then start the server:
+
+```powershell
+$env:TABLEMATE_HOST = '0.0.0.0'
+node --env-file=.env server/local.mjs
+```
+
+Open `http://<laptop-LAN-IP>:8765/` from devices on the same Wi-Fi. The laptop must stay awake and its firewall must allow connections to the server port. The local SQLite database lives in `.tablemate/` by default. This is a separate installation with its own games. Use the hosted HTTPS site for access away from the local network.

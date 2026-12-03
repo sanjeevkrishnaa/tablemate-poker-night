@@ -1,5 +1,4 @@
 (() => {
-  const storageKey = 'tablemate-session-v2';
   const { bank, formatAmount } = Ledger;
   const $ = id => document.getElementById(id);
   const graph = $('graph');
@@ -11,23 +10,53 @@
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   })[char]);
 
-  let state = load();
+  let state = Ledger.empty();
+  let game;
+  let catalog;
+  let viewId = new URL(location.href).searchParams.get('game') || '';
+  if (!/^[1-9]\d*$/.test(viewId) || !Number.isSafeInteger(Number(viewId))) viewId = '';
+  let editCode = '';
+  let connected = false;
+  let saving = false;
+  let requestVersion = 0;
   let selectedId = bank.id;
   let selectedPayments = [];
   let drag = null;
   let dialogAction;
   let toastTimer;
 
-  function load() {
-    try {
-      const stored = localStorage.getItem(storageKey);
-      if (stored) return JSON.parse(stored);
-      const previous = localStorage.getItem('tablemate-session-v1');
-      if (previous) return Ledger.migrate(JSON.parse(previous));
-    } catch (error) {
-      console.warn('Unable to read the saved game', error);
+  try {
+    editCode = sessionStorage.getItem('tablemate-edit-code') || '';
+  } catch {
+    // The edit code can still be used until the page closes.
+  }
+
+  const editing = () => Boolean(game && catalog && connected && !saving && !viewId && editCode);
+
+  async function request(path, options) {
+    const response = await fetch(path, { cache: 'no-store', signal: AbortSignal.timeout(10000), ...options });
+    const data = await response.json();
+    if (!response.ok) {
+      const error = new Error(data.error || 'The table could not connect.');
+      error.status = response.status;
+      throw error;
     }
-    return Ledger.empty();
+    return data;
+  }
+
+  function accessHeaders(code = editCode) {
+    return { Authorization: 'Bearer ' + code };
+  }
+
+  function saveEditCode(code) {
+    editCode = code;
+    try {
+      if (code) sessionStorage.setItem('tablemate-edit-code', code);
+      else sessionStorage.removeItem('tablemate-edit-code');
+    } catch {
+      // The code is still available in memory.
+    }
+    render();
   }
 
   const activePlayers = () => state.players.filter(player => player.active !== false);
@@ -43,14 +72,75 @@
     toastTimer = setTimeout(() => status.classList.remove('visible'), 3000);
   }
 
-  function save(message) {
+  async function refresh() {
+    if (saving || dialog.open || drag) return;
+    const version = ++requestVersion;
+    const requested = viewId;
     try {
-      localStorage.setItem(storageKey, JSON.stringify(state));
-    } catch {
-      message = 'This browser could not save the game. Export the ledger to keep a copy.';
+      const data = await request('/api/games' + (requested ? '?id=' + requested : ''));
+      if (version !== requestVersion || saving || dialog.open || drag) return;
+      const changed = data.game.id !== game?.id || data.game.revision !== game?.revision || !connected;
+      if (data.game.id !== game?.id) selectedId = bank.id;
+      connected = true;
+      catalog = data;
+      game = data.game;
+      if (changed) {
+        state = structuredClone(game.state);
+        if (!node(selectedId)) selectedId = bank.id;
+        render();
+      } else {
+        renderControls();
+      }
+    } catch (error) {
+      if (version !== requestVersion) return;
+      if (requested && error.status === 404) {
+        chooseGame('');
+        announce('That game could not be found.');
+        return;
+      }
+      connected = false;
+      render();
     }
+  }
+
+  async function save(message, replacement) {
+    const next = replacement ?? state;
+    saving = true;
+    requestVersion += 1;
+    renderControls();
+    try {
+      const result = await request('/api/games', {
+        method: replacement ? 'POST' : 'PUT',
+        headers: { ...accessHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: catalog.activeId, revision: catalog.activeRevision, state: next }),
+      });
+      state = next;
+      game = { ...result, state: structuredClone(state) };
+      catalog.activeId = result.id;
+      catalog.activeRevision = result.revision;
+      announce(message);
+    } catch (error) {
+      state = structuredClone(game.state);
+      if (!node(selectedId)) selectedId = bank.id;
+      if (error.status === 401) saveEditCode('');
+      announce(error.status ? error.message : 'The save could not be confirmed. Reconnecting to the live table.');
+    } finally {
+      saving = false;
+      connected = false;
+      render();
+      void refresh();
+    }
+  }
+
+  function chooseGame(id) {
+    viewId = id;
+    const url = new URL(location.href);
+    if (id) url.searchParams.set('game', id);
+    else url.searchParams.delete('game');
+    history.replaceState(null, '', url);
+    connected = false;
     render();
-    if (message) announce(message);
+    void refresh();
   }
 
   function avatar(person) {
@@ -127,7 +217,7 @@
     const person = node(selectedId);
     const balance = Ledger.balances(state).get(person.id);
     const payments = Ledger.paymentsFor(selectedPayments, person.id);
-    const canSettle = person.id !== bank.id && (person.active !== false || balance !== 0);
+    const canSettle = editing() && person.id !== bank.id && (person.active !== false || balance !== 0);
     $('node-details').innerHTML =
       '<div class="detail-person">' + avatar(person) + '<div><h3>' + text(person.name) + '</h3><p>' +
       (person.id === bank.id ? 'Table bank' : person.active === false ? 'Player left the table' : 'Active player') +
@@ -160,7 +250,7 @@
       const detail = isTransfer ? '' : ('<div class="history-payments">' + (entry.payments.length ?
         paymentRows(entry.payments, entry.playerId) : 'No payments were due.') + '</div>');
       const entryIndex = state.entries.length - index - 1;
-      const canDelete = isTransfer && entryIndex > latestSettlement;
+      const canDelete = editing() && isTransfer && entryIndex > latestSettlement;
       const date = new Date(entry.createdAt);
       return '<li><div><strong>' + title + '</strong><time datetime="' + text(entry.createdAt) + '">' +
         (Number.isNaN(date.valueOf()) ? '' : timeFormat.format(date)) + '</time>' + detail +
@@ -170,21 +260,49 @@
     }).join('') + '</ol>';
   }
 
+  function renderControls() {
+    const mutable = editing();
+    const status = saving ? 'Saving…' : !connected ? game ? 'Reconnecting…' : 'Connecting…' :
+      viewId ? 'Past game · Read only' : editCode ? 'Live · Editing enabled' : 'Live · View only';
+    if ($('sync-status').textContent !== status) $('sync-status').textContent = status;
+
+    const picker = $('game-picker');
+    const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    const options = '<option value="">Live game</option>' + (catalog?.games || [])
+      .filter(item => item.id !== catalog.activeId || String(item.id) === viewId)
+      .map(item => '<option value="' + item.id + '">' + text(item.title) + ' · ' +
+        dateFormat.format(new Date(item.createdAt)) + '</option>').join('');
+    if (picker.dataset.options !== options) {
+      picker.innerHTML = options;
+      picker.dataset.options = options;
+    }
+    if (picker.value !== viewId) picker.value = viewId;
+    picker.disabled = !catalog || saving;
+    $('edit-access').textContent = editCode ? 'Disable editing' : 'Enable editing';
+    $('add-player').disabled = !mutable || state.ended;
+    $('open-transfer').disabled = !mutable || state.ended || !activePlayers().length;
+    $('rename-game').disabled = !mutable;
+    $('end-game').disabled = !mutable || state.ended;
+    $('new-game').disabled = !mutable;
+    $('export-game').disabled = !game || saving;
+    $('undo').disabled = !mutable || !state.entries.length;
+    $('node-details').querySelector('#settle-player')?.toggleAttribute('disabled', !mutable);
+    $('history').querySelectorAll('[data-delete]').forEach(button => { button.disabled = !mutable; });
+  }
+
   function render() {
     const players = activePlayers();
     selectedPayments = Ledger.simplify(Ledger.balances(state));
-    $('game-title').textContent = state.title;
+    $('game-title').textContent = game ? state.title : 'Poker night';
     $('player-count').textContent = players.length + (players.length === 1 ? ' active player' : ' active players');
-    $('game-state').dataset.ended = state.ended;
-    $('game-state').textContent = state.ended ? 'Game ended' : 'Game in progress';
-    $('table-hint').textContent = state.ended ? 'Select a node to review its balance.' : 'Drag between nodes to transfer chips.';
-    $('add-player').disabled = state.ended;
-    $('open-transfer').disabled = state.ended || !players.length;
-    $('end-game').disabled = state.ended;
-    $('undo').disabled = !state.entries.length;
+    $('game-state').dataset.ended = Boolean(viewId || state.ended);
+    $('game-state').textContent = viewId ? 'Past game' : state.ended ? 'Game ended' : 'Game in progress';
+    $('table-hint').textContent = editing() && !state.ended
+      ? 'Drag between nodes to transfer chips.' : 'Select a node to review its balance.';
     renderGraph(players, selectedPayments);
     renderDetails();
     renderHistory();
+    renderControls();
   }
 
   function select(id) {
@@ -212,7 +330,7 @@
   }
 
   function openTransfer(from, to) {
-    if (state.ended || !activePlayers().length) return;
+    if (!editing() || state.ended || !activePlayers().length) return;
     const options = [bank, ...activePlayers()].map(person =>
       '<option value="' + text(person.id) + '">' + text(person.name) + '</option>'
     ).join('');
@@ -246,7 +364,7 @@
   });
   graphNodes.addEventListener('pointerdown', event => {
     const button = event.target.closest('[data-node]');
-    if (!button || state.ended || !event.isPrimary || event.button !== 0) return;
+    if (!button || !editing() || state.ended || !event.isPrimary || event.button !== 0) return;
     drag = { id: button.dataset.node, pointer: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
     button.setPointerCapture(event.pointerId);
   });
@@ -313,7 +431,7 @@
     }
   });
   $('node-details').addEventListener('click', event => {
-    if (event.target.id !== 'settle-player') return;
+    if (event.target.id !== 'settle-player' || !editing()) return;
     const id = selectedId;
     const person = node(id);
     const payments = Ledger.paymentsFor(selectedPayments, id);
@@ -329,7 +447,7 @@
       }));
   });
   $('undo').addEventListener('click', () => {
-    if (!state.entries.length) return;
+    if (!editing() || !state.entries.length) return;
     const latest = state.entries.at(-1);
     Ledger.undo(state);
     if (latest.kind === 'settlement') selectedId = latest.playerId;
@@ -337,7 +455,7 @@
   });
   $('history').addEventListener('click', event => {
     const button = event.target.closest('[data-delete]');
-    if (!button) return;
+    if (!button || !editing()) return;
     const index = Number(button.dataset.delete);
     openDialog('Delete transfer', '<p>Delete this chip transfer and recalculate balances?</p>', 'Delete transfer',
       confirmAction(() => {
@@ -371,12 +489,49 @@
   });
   $('new-game').addEventListener('click', () => {
     closeMenu();
-    openDialog('Start a new game?', '<p>This will replace the current game. Export the ledger first if you want a copy.</p>',
-      'Start new game', confirmAction(() => {
-        state = Ledger.empty();
+    openDialog('Start a new game', '<p class="transfer-route">The current game will move into game history.</p>' +
+      '<label>Game name<input name="title" maxlength="70" autofocus></label>' +
+      '<label class="import-ledger">Import a Tablemate export (optional)<input name="ledger" type="file" accept=".json,application/json"></label>',
+      'Start new game', async form => {
+        const file = form.get('ledger');
+        let next = Ledger.empty();
+        if (file.size) {
+          if (file.size > 500 * 1024) return 'Choose an export under 500 KB.';
+          try {
+            const saved = JSON.parse(await file.text());
+            if (!Array.isArray(saved?.players)) return 'Choose a Tablemate JSON export.';
+            if (saved.version === 2 && Array.isArray(saved.entries)) next = saved;
+            else if (Array.isArray(saved.buyins)) next = Ledger.migrate(saved);
+            else return 'Choose a Tablemate JSON export.';
+          } catch {
+            return 'Choose a Tablemate JSON export.';
+          }
+        }
+        const title = form.get('title').trim() || (file.size ? next.title : '');
+        if (!title) return 'Enter a game name.';
         selectedId = bank.id;
-        save('New game started');
-      }));
+        save('New game started', { ...next, title });
+        return null;
+      });
+  });
+  $('game-picker').addEventListener('change', event => chooseGame(event.target.value));
+  $('edit-access').addEventListener('click', () => {
+    closeMenu();
+    if (editCode) {
+      saveEditCode('');
+      return;
+    }
+    openDialog('Enable editing', '<label>Edit code<input name="code" type="password" maxlength="200" ' +
+      'autocomplete="off" required autofocus></label>', 'Enable editing', async form => {
+      const code = form.get('code').trim();
+      try {
+        await request('/api/edit', { headers: accessHeaders(code) });
+      } catch (error) {
+        return error.status === 401 ? 'That edit code did not match.' : 'The table could not verify the edit code.';
+      }
+      saveEditCode(code);
+      return null;
+    });
   });
   $('export-game').addEventListener('click', () => {
     closeMenu();
@@ -390,9 +545,21 @@
   });
   $('close-dialog').addEventListener('click', () => dialog.close());
   $('cancel-dialog').addEventListener('click', () => dialog.close());
-  $('dialog-form').addEventListener('submit', event => {
+  dialog.addEventListener('cancel', event => {
+    if ($('confirm-dialog').disabled) event.preventDefault();
+  });
+  $('dialog-form').addEventListener('submit', async event => {
     event.preventDefault();
-    const error = dialogAction(new FormData(event.currentTarget));
+    const submit = $('confirm-dialog');
+    if (submit.disabled) return;
+    submit.disabled = true;
+    $('close-dialog').disabled = true;
+    $('cancel-dialog').disabled = true;
+    const error = await dialogAction(new FormData(event.currentTarget));
+    submit.disabled = false;
+    $('close-dialog').disabled = false;
+    $('cancel-dialog').disabled = false;
+    if (!dialog.open) return;
     if (!error) {
       dialog.close();
       return;
@@ -400,6 +567,10 @@
     $('dialog-error').textContent = error;
     $('dialog-error').hidden = false;
   });
+  dialog.addEventListener('close', () => { void refresh(); });
 
   render();
+  void refresh();
+  setInterval(() => { if (!document.hidden) void refresh(); }, 4000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh(); });
 })();

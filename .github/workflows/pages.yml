@@ -25,11 +25,25 @@ jobs:
         uses: actions/checkout@v4
       - name: Configure Pages
         uses: actions/configure-pages@v5
+      - name: Prepare redirect to the live table
+        run: |
+          mkdir -p _site
+          cat > _site/index.html <<'HTML'
+          <!doctype html>
+          <html lang="en">
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <link rel="canonical" href="https://tablemate-poker-night.prettybaron1.chatgpt.site/">
+          <meta http-equiv="refresh" content="0; url=https://tablemate-poker-night.prettybaron1.chatgpt.site/">
+          <title>Tablemate — Live poker table</title>
+          <p><a href="https://tablemate-poker-night.prettybaron1.chatgpt.site/">Open the live Tablemate site</a></p>
+          </html>
+          HTML
       - name: Upload site
         uses: actions/upload-pages-artifact@v3
         with:
           name: tablemate-pages
-          path: .
+          path: _site
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4

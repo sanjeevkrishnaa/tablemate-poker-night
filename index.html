@@ -4,7 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101614">
-  <meta name="description" content="Manage poker night chip transfers and settle up with the table.">
+  <meta name="description" content="Manage the live poker table and revisit previous games.">
+  <meta name="robots" content="noindex">
   <title>Tablemate — Poker night ledger</title>
   <link rel="stylesheet" href="table.css">
   <script defer src="ledger.js"></script>
@@ -20,7 +21,6 @@
           <button type="button" id="rename-game">Rename game</button>
           <button type="button" id="export-game">Export ledger</button>
           <button type="button" id="end-game">End game</button>
-          <button type="button" id="new-game">New game</button>
         </div>
       </details>
     </div>
@@ -31,13 +31,20 @@
         <p class="game-state"><span id="game-state" data-ended="false">Game in progress</span><span aria-hidden="true">·</span><span id="player-count"></span></p>
         <h1 id="game-title"></h1>
       </div>
-      <button class="button primary" type="button" id="add-player"><span aria-hidden="true">＋</span> Add player</button>
+      <button class="button primary" type="button" id="add-player" disabled><span aria-hidden="true">＋</span> Add player</button>
     </header>
+    <section class="game-picker" aria-label="Choose a game">
+      <label for="game-picker">Games</label>
+      <select id="game-picker" disabled><option value="">Live game</option></select>
+      <span id="sync-status" role="status">Connecting…</span>
+      <button class="button secondary" type="button" id="edit-access">Enable editing</button>
+      <button class="button secondary" type="button" id="new-game" disabled>New game</button>
+    </section>
     <div class="layout">
       <section class="panel table-panel" aria-labelledby="table-title">
         <div class="panel-heading">
           <div><h2 id="table-title">The table</h2><p id="table-hint">Drag between nodes to transfer chips.</p></div>
-          <button class="button secondary" type="button" id="open-transfer">Transfer chips</button>
+          <button class="button secondary" type="button" id="open-transfer" disabled>Transfer chips</button>
         </div>
         <div class="graph-scroll">
           <div id="graph" class="graph" role="group" aria-label="Bank and active players" aria-describedby="table-hint">
@@ -72,7 +79,7 @@
     <section class="panel activity-panel" aria-labelledby="activity-title">
       <div class="panel-heading">
         <div><h2 id="activity-title">Activity</h2><p>Chip transfers and recorded settlements.</p></div>
-        <button class="button secondary" type="button" id="undo">Undo last entry</button>
+        <button class="button secondary" type="button" id="undo" disabled>Undo last entry</button>
       </div>
       <div id="history"></div>
     </section>
