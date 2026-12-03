@@ -15,10 +15,7 @@ const Ledger = (() => {
   }
 
   function empty() {
-    return {
-      version: 2, title: 'Tonight’s game', ended: false, players: [], entries: [],
-      defaultBuyIn: null, chipsPerRupee: null,
-    };
+    return { version: 2, title: 'Tonight’s game', ended: false, players: [], entries: [] };
   }
 
   function carryPlayerNames(players) {

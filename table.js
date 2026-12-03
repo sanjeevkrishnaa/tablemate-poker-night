@@ -130,7 +130,7 @@
         if (!replacement || (error.status && error.status < 500)) throw error;
         return request('/api/games', options);
       });
-      state = next;
+      state = result.state ?? next;
       game = { ...result, state: structuredClone(state) };
       if (replacement) setGameLocation(String(result.id));
       announce(message);

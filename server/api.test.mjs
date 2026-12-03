@@ -56,6 +56,9 @@ test('multiple live games are independent and past ledgers remain editable', asy
     assert.equal((await duplicate.json()).id, second.id);
     assert.notEqual(third.id, second.id);
     assert.deepEqual([created.status, duplicate.status].sort(), [200, 201]);
+    const inherited = { ...next, defaultBuyIn: state.defaultBuyIn, chipsPerRupee: state.chipsPerRupee };
+    assert.deepEqual(second.state, inherited);
+    assert.equal(third.state.chipsPerRupee, state.chipsPerRupee);
 
     const firstAfterCreation = await (await visit('/api/games?id=' + first.game.id)).json();
     assert.equal(firstAfterCreation.games.filter(game => !game.ended).length, 3);
@@ -79,8 +82,16 @@ test('multiple live games are independent and past ledgers remain editable', asy
     assert.notEqual(live.game.id, first.game.id);
     const archived = await (await visit('/api/games?id=' + first.game.id)).json();
     assert.deepEqual(archived.game.state, revised);
-    assert.deepEqual((await (await visit('/api/games?id=' + second.id)).json()).game.state, next);
+    assert.deepEqual((await (await visit('/api/games?id=' + second.id)).json()).game.state, inherited);
     assert.equal((await visit('/api/games?id=999')).status, 404);
+
+    const current = live.game;
+    const changedSettings = { ...current.state, defaultBuyIn: 60000, chipsPerRupee: null };
+    assert.equal((await edit('PUT', { id: current.id, revision: current.revision, state: changedSettings })).status, 200);
+    const later = await (await edit('POST', { creationKey: 'creation-request-4', state: next })).json();
+    assert.equal(later.state.defaultBuyIn, 60000);
+    assert.equal(later.state.chipsPerRupee, null);
+    assert.equal((await (await visit('/api/games?id=' + first.game.id)).json()).game.state.chipsPerRupee, 2500);
   } finally {
     db.close();
     unlinkSync(path);

@@ -94,14 +94,19 @@ async function getGames(db, id) {
 
 async function createGame(db, state, creationKey) {
   const { results } = await db.prepare(`
-    INSERT INTO games (title, created_at, state, creation_key) VALUES (?, ?, ?, ?)
+    INSERT INTO games (title, created_at, state, creation_key)
+    VALUES (?, ?, json_patch(COALESCE((
+      SELECT json_object(
+        'defaultBuyIn', json_extract(state, '$.defaultBuyIn'),
+        'chipsPerRupee', json_extract(state, '$.chipsPerRupee')
+      ) FROM games ORDER BY id DESC LIMIT 1
+    ), '{}'), ?), ?)
     ON CONFLICT (creation_key) DO NOTHING
-    RETURNING id, revision
+    RETURNING id, revision, state
   `).bind(state.title, new Date().toISOString(), JSON.stringify(state), creationKey).all();
-  if (results.length) return json(results[0], 201);
-  const existing = await db.prepare('SELECT id, revision FROM games WHERE creation_key = ?')
-    .bind(creationKey).all();
-  return json(existing.results[0]);
+  const row = results[0] ?? (await db.prepare('SELECT id, revision, state FROM games WHERE creation_key = ?')
+    .bind(creationKey).all()).results[0];
+  return json({ ...row, state: JSON.parse(row.state) }, results.length ? 201 : 200);
 }
 
 export async function api(request, env) {
